@@ -1,0 +1,24 @@
+
+# API keys and environment variables
+.env
+.env.*
+
+# Python virtual environments
+venv/
+.venv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# IDE configuration
+.vscode/
+*.code-workspace
+
+# Test documents and private files
+Economics Assignment.pdf
+Test_1.txt
+
+# Operating system files
+.DS_Store
+Thumbs.db
