@@ -1,4 +1,224 @@
 
+import os
+import streamlit as st
+import pandas as pd
+
+from modules.document_processor import extract_text
+from modules.text_splitter import split_documents
+from modules.vector_store import create_vector_store
+from modules.rag_chain import stream_answer
+from modules.summarizer import summarise_documents
+from modules.sentiment_intent import analyse_document
+
+
+# --------------------------------------------------
+# PAGE CONFIGURATION
+# --------------------------------------------------
+
+st.set_page_config(
+    page_title="IntelliAssist AI",
+    layout="wide"
+)
+
+
+# --------------------------------------------------
+# SESSION STATE
+# --------------------------------------------------
+
+defaults = {
+    "vector_store": None,
+    "messages": [],
+    "document_names": [],
+    "extracted_data": [],
+    "summary": None,
+    "analysis_results": {}
+}
+
+for key, value in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
+
+def clear_all_documents():
+    st.session_state.vector_store = None
+    st.session_state.messages = []
+    st.session_state.document_names = []
+    st.session_state.extracted_data = []
+    st.session_state.summary = None
+    st.session_state.analysis_results = {}
+
+    # Reset the file uploader
+    st.session_state.uploader_version += 1
+
+if "uploader_version" not in st.session_state:
+    st.session_state.uploader_version = 0
+# --------------------------------------------------
+# CUSTOM STYLING
+# --------------------------------------------------
+
+st.markdown("""
+<style>
+
+/* Document summary panel */
+.st-key-summary_panel {
+    background-color: #EAF0FA;
+    padding: 18px;
+    border-radius: 12px;
+    margin-bottom: 18px;
+}
+
+/* Chatbot panel */
+.st-key-chat_panel {
+    background-color: transparent;
+    padding: 18px;
+    border-radius: 12px;
+}
+
+/* Document analysis panel */
+.st-key-analysis_panel {
+    background-color: #F1F2F5;
+    padding: 18px;
+    border-radius: 12px;
+}
+
+/* Ensure readable text in all panels */
+.st-key-summary_panel,
+.st-key-chat_panel,
+.st-key-analysis_panel {
+    color: #20242B !important;
+}
+
+
+/* Headings */
+.st-key-summary_panel h1,
+.st-key-summary_panel h2,
+.st-key-summary_panel h3,
+.st-key-summary_panel p,
+.st-key-summary_panel label,
+.st-key-chat_panel h1,
+.st-key-chat_panel h2,
+.st-key-chat_panel h3,
+.st-key-chat_panel p,
+.st-key-chat_panel label,
+.st-key-analysis_panel h1,
+.st-key-analysis_panel h2,
+.st-key-analysis_panel h3,
+.st-key-analysis_panel p,
+.st-key-analysis_panel label {
+    color: #20242B !important;
+}
+
+/* General headings */
+h1, h2, h3 {
+    font-weight: 600;
+}
+
+/* General spacing */
+.block-container {
+    padding-top: 2rem;
+}
+
+/* Vertical divider between centre and right sections */
+.st-key-analysis_panel {
+    border-left: 1px solid #B8BEC8;
+    border-radius: 0;
+    padding-left: 22px;
+}
+
+/* Make captions readable */
+.st-key-summary_panel .stCaption,
+.st-key-chat_panel .stCaption,
+.st-key-analysis_panel .stCaption {
+    color: #454B55 !important;
+}
+
+/* Make the three information messages white */
+.st-key-summary_panel [data-testid="stAlert"] p,
+.st-key-chat_panel [data-testid="stAlert"] p,
+.st-key-analysis_panel [data-testid="stAlert"] p {
+    color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
+}
+/* Make the Generate Summary button text white */
+.st-key-summary_panel button {
+    color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
+}
+/* Make the Analyze Documents button text white */
+.st-key-analysis_panel button {
+    color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
+}
+/* Apply Verdana throughout the application without overriding icons */
+
+/* Apply Verdana throughout the application without overriding icons */
+.stApp {
+    font-family: Verdana, sans-serif !important;
+}
+
+.stApp p,
+.stApp h1,
+.stApp h2,
+.stApp h3,
+.stApp h4,
+.stApp label,
+.stApp button,
+.stApp input,
+.stApp textarea,
+.stApp li,
+.stApp span {
+    font-family: Verdana, sans-serif;
+}
+
+/* Preserve Streamlit icon fonts */
+.material-icons,
+.material-symbols-rounded,
+[data-testid="stIconMaterial"] {
+    font-family: "Material Symbols Rounded" !important;
+}
+
+/* ==========================================
+   CHAT INPUT - WHITE TYPED TEXT
+   ========================================== */
+
+[data-testid="stChatInput"] textarea,
+[data-testid="stChatInputTextArea"] {
+    color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
+    caret-color: #FFFFFF !important;
+    font-family: Verdana, sans-serif !important;
+}
+
+[data-testid="stChatInput"] textarea::placeholder {
+    color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
+    opacity: 0.75 !important;
+}
+
+/* ==========================================
+   AI RESPONSES - DARK GREEN TEXT
+   ========================================== */
+
+[data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-assistant"])
+[data-testid="stMarkdownContainer"],
+[data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-assistant"])
+[data-testid="stMarkdownContainer"] p,
+[data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-assistant"])
+[data-testid="stMarkdownContainer"] li,
+[data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-assistant"])
+[data-testid="stMarkdownContainer"] span,
+[data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-assistant"])
+[data-testid="stMarkdownContainer"] strong,
+[data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-assistant"])
+[data-testid="stMarkdownContainer"] em {
+    color: #14532D !important;
+    -webkit-text-fill-color: #14532D !important;
+    font-family: Verdana, sans-serif !important;
+}
+/* Chatbot heading and description */
+.st-key-chat_panel h3,
+.st-key-chat_panel p {
+    color: white !important;
+}
 </style>
 """, unsafe_allow_html=True)
 
